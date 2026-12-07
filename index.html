@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0F172A">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="TennisLab">
+  <title>TennisLab AI — 網球動作分析與落點球速</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon.svg">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <div>
+          <h1 class="brand-title">TennisLab <span class="accent">AI</span></h1>
+          <p class="brand-sub" id="header-subtitle">動作分析與 AI 教練</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="pill-btn header-upload-btn" id="btn-header-upload" aria-label="上載影片">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>載入影片</span>
+        </button>
+        <input type="file" id="video-file-input" accept="video/*" hidden>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Content -->
+    <main class="app-main" id="app-main">
+      <!-- Shared Video Stage (Visible on Tab 1 & Tab 2) -->
+      <section class="card video-stage-card" id="shared-video-stage">
+        <div class="video-viewport" id="video-viewport">
+          <video
+            id="tennis-video"
+            playsinline
+            webkit-playsinline
+            muted
+            preload="metadata"
+          ></video>
+
+          <!-- Tab 1: Pose Skeleton Overlay -->
+          <canvas id="pose-canvas" class="video-overlay" aria-hidden="true"></canvas>
+
+          <!-- Tab 2: Court Calibration & Shot Marking Overlay -->
+          <canvas id="court-canvas" class="video-overlay hidden" aria-label="球場校準與球路標記畫布"></canvas>
+
+          <!-- Crosshair offset indicator while dragging calibration corners -->
+          <div id="drag-loupe" class="drag-loupe hidden" aria-hidden="true">
+            <div class="loupe-crosshair"></div>
+            <span class="loupe-label" id="drag-loupe-label">左遠角</span>
+          </div>
+
+          <!-- Empty State Upload Prompt -->
+          <div class="video-empty-state" id="video-empty-state">
+            <div class="empty-icon">
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#CCFF00" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+            </div>
+            <p class="empty-title">選擇網球影片開始分析</p>
+            <p class="empty-desc">支援 MP4 / MOV（iPhone 慢動作亦可），上載後可共用至動作分析及落點球速</p>
+            <button type="button" class="btn-primary" id="btn-empty-upload">選擇本地影片</button>
+          </div>
+        </div>
+
+        <!-- Shared Video Playback & Frame Controls -->
+        <div class="video-controls" id="video-controls">
+          <div class="scrubber-row">
+            <span class="time-readout" id="time-current">00:00.00</span>
+            <input type="range" id="video-scrubber" min="0" max="100" step="0.001" value="0" aria-label="影片時間軸">
+            <span class="time-readout" id="time-duration">00:00.00</span>
+          </div>
+
+          <div class="transport-row">
+            <button type="button" class="ctrl-btn" id="btn-step-back" title="退後一格">
+              <span>-1 格</span>
+            </button>
+            <button type="button" class="ctrl-btn ctrl-play" id="btn-play-pause" aria-label="播放或暫停">
+              <svg id="icon-play" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <svg id="icon-pause" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            </button>
+            <button type="button" class="ctrl-btn" id="btn-step-fwd" title="前進一格">
+              <span>+1 格</span>
+            </button>
+            <button type="button" class="ctrl-btn ctrl-fps" id="btn-fps-toggle" title="切換影格率">30fps</button>
+          </div>
+
+          <div class="speed-row">
+            <span class="speed-label">速度</span>
+            <div class="segmented-group" id="speed-selector">
+              <button type="button" class="seg-btn" data-speed="0.25">0.25x</button>
+              <button type="button" class="seg-btn" data-speed="0.5">0.5x</button>
+              <button type="button" class="seg-btn active" data-speed="1">1.0x</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 1: 分析 (Pose & AI Coach) ================= -->
+      <section class="tab-panel active" id="tab-analyze" data-tab="analyze">
+        <!-- Stroke Selector -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">擊球類型</h2>
+            <span class="badge-muted" id="selected-stroke-badge">正手</span>
+          </div>
+          <div class="chip-grid" id="stroke-selector">
+            <button type="button" class="chip-btn active" data-stroke="正手 (Forehand)">正手 (Forehand)</button>
+            <button type="button" class="chip-btn" data-stroke="單手反手 (One-Handed Backhand)">單手反手 (OHBH)</button>
+            <button type="button" class="chip-btn" data-stroke="反手削球 (Backhand Slice)">反手削球 (Slice)</button>
+            <button type="button" class="chip-btn" data-stroke="發球 (Serve)">發球 (Serve)</button>
+          </div>
+        </div>
+
+        <!-- MediaPipe Pose Overlay & Joint Angles -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">實時骨架與關節角度</h2>
+              <p class="card-sub" id="pose-status-text">MediaPipe Pose 待命中</p>
+            </div>
+            <label class="toggle-switch" aria-label="顯示或隱藏骨架">
+              <input type="checkbox" id="toggle-pose-skeleton" checked>
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+
+          <div class="metrics-grid metrics-3">
+            <div class="metric-box">
+              <span class="metric-label">手肘角度</span>
+              <span class="metric-value" id="metric-elbow">--°</span>
+              <span class="metric-hint">肩–肘–腕</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">膝頭彎曲</span>
+              <span class="metric-value" id="metric-knee">--°</span>
+              <span class="metric-hint">髖–膝–踝</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">膊頭傾斜</span>
+              <span class="metric-value" id="metric-shoulder">--°</span>
+              <span class="metric-hint">左–右肩</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- AI Coach (Gemini) -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">AI 網球教練 (廣東話)</h2>
+              <p class="card-sub">自動擷取 4 個關鍵影格 + 關節數據進行專業點評</p>
+            </div>
+            <span class="status-pill" id="ai-key-badge">未設 Key</span>
+          </div>
+
+          <button type="button" class="btn-primary btn-full" id="btn-ai-analyze">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg>
+            <span>AI 動作分析</span>
+          </button>
+
+          <div class="ai-progress hidden" id="ai-progress">
+            <div class="spinner"></div>
+            <span id="ai-progress-text">正在擷取影片關鍵影格...</span>
+          </div>
+
+          <div class="alert-box hidden" id="ai-error-box">
+            <p id="ai-error-text"></p>
+            <button type="button" class="link-btn hidden" id="btn-goto-settings">前往設定輸入 API Key →</button>
+          </div>
+
+          <div class="ai-result hidden" id="ai-result-container">
+            <div class="ai-frames-strip" id="ai-frames-strip"></div>
+            <div class="ai-report-body" id="ai-report-body"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 2: 落點球速 (Calibration & Speed Tracker) ================= -->
+      <section class="tab-panel" id="tab-tracker" data-tab="tracker">
+        <!-- Step 1: 4-Point Court Calibration -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">步驟 1：校準球場 (單打線)</h2>
+              <p class="card-sub">拖拉 4 個角點對齊球場（8.23m × 23.77m）</p>
+            </div>
+            <span class="status-pill status-warn" id="calib-status-pill">校準中</span>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" class="btn-primary flex-1" id="btn-lock-calibration">
+              鎖定校準並開始標記
+            </button>
+            <button type="button" class="btn-secondary" id="btn-reset-corners">重設四角</button>
+          </div>
+        </div>
+
+        <!-- Step 2: 2-Tap Shot Marking -->
+        <div class="card" id="shot-marking-card">
+          <div class="card-header">
+            <h2 class="card-title">步驟 2：兩點標記落點與球速</h2>
+            <span class="badge-accent" id="marking-step-badge">請先鎖定校準</span>
+          </div>
+
+          <div class="step-guide" id="marking-guide-box">
+            <p id="marking-guide-text">請先於上方影片拖動四個角點對齊單打球場，完成後按「鎖定校準」。</p>
+            <div class="tap-timestamps">
+              <span class="ts-pill" id="ts-contact">擊球 t1: --</span>
+              <span class="ts-pill" id="ts-bounce">落地 t2: --</span>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" class="btn-secondary flex-1" id="btn-reset-current-shot" disabled>重設呢一球</button>
+            <button type="button" class="btn-secondary flex-1" id="btn-undo-shot" disabled>撤銷上一球 (Undo)</button>
+          </div>
+        </div>
+
+        <!-- Step 3: Stats Summary & 2D Court Map -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">本節數據與 2D 落點圖</h2>
+            <span class="badge-muted" id="session-count-badge">0 球</span>
+          </div>
+
+          <div class="metrics-grid metrics-2">
+            <div class="metric-box">
+              <span class="metric-label">總球數</span>
+              <span class="metric-value" id="stat-total-shots">0</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">界內率</span>
+              <span class="metric-value accent" id="stat-in-rate">--%</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">平均球速</span>
+              <span class="metric-value" id="stat-avg-speed">-- <small>km/h</small></span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">最快球速</span>
+              <span class="metric-value accent" id="stat-max-speed">-- <small>km/h</small></span>
+            </div>
+          </div>
+
+          <div class="court-2d-wrap">
+            <svg id="court-2d-svg" viewBox="0 0 260 440" role="img" aria-label="2D 單打網球場落點圖">
+              <!-- Rendered dynamically by app.js -->
+            </svg>
+            <div class="court-legend">
+              <span><i class="dot dot-in"></i> 界內 (IN)</span>
+              <span><i class="dot dot-out"></i> 出界 (OUT)</span>
+              <span><i class="dot dot-contact"></i> 擊球點</span>
+            </div>
+          </div>
+
+          <div class="shot-list" id="current-shot-list"></div>
+
+          <div class="btn-row mt-12">
+            <button type="button" class="btn-primary flex-1" id="btn-save-session" disabled>儲存本節紀錄</button>
+            <button type="button" class="btn-danger-outline" id="btn-clear-session" disabled>清除本節</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 3: 紀錄 (Local History) ================= -->
+      <section class="tab-panel" id="tab-history" data-tab="history">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">本地分析紀錄</h2>
+              <p class="card-sub">儲存於本機瀏覽器（AI 教練報告與落點球速）</p>
+            </div>
+            <button type="button" class="link-btn danger-text" id="btn-clear-all-history">全部清除</button>
+          </div>
+
+          <div class="segmented-group" id="history-filter">
+            <button type="button" class="seg-btn active" data-filter="all">全部</button>
+            <button type="button" class="seg-btn" data-filter="ai">AI 教練</button>
+            <button type="button" class="seg-btn" data-filter="shots">落點球速</button>
+          </div>
+        </div>
+
+        <div id="history-list" class="history-list"></div>
+      </section>
+
+      <!-- ================= TAB 4: 設定 (API Key & Preferences) ================= -->
+      <section class="tab-panel" id="tab-settings" data-tab="settings">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Google AI Studio API Key</h2>
+              <p class="card-sub">用於呼叫 Gemini 2.5 Flash 廣東話網球教練</p>
+            </div>
+            <span class="status-pill" id="settings-key-status">未設定</span>
+          </div>
+
+          <div class="input-group">
+            <label for="input-api-key" class="input-label">API Key（只儲存於本機 localStorage）</label>
+            <div class="password-wrap">
+              <input
+                type="password"
+                id="input-api-key"
+                placeholder="AIzaSy..."
+                autocomplete="off"
+                spellcheck="false"
+              >
+              <button type="button" class="icon-btn" id="btn-toggle-key-vis" aria-label="顯示或隱藏 API Key">
+                <svg id="icon-eye-open" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg id="icon-eye-closed" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="btn-row mt-12">
+            <button type="button" class="btn-primary flex-1" id="btn-save-api-key">儲存 API Key</button>
+            <button type="button" class="btn-danger-outline" id="btn-clear-api-key">清除</button>
+          </div>
+
+          <p class="helper-note">
+            提示：如在香港使用 Gemini API 遇到地區限制（403/Region Error），請開啟 VPN 或使用支援地區網絡。Key 僅存於你裝置的瀏覽器，不會上傳至任何第三方伺服器。
+          </p>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">分析偏好設定</h2>
+          </div>
+
+          <div class="pref-row">
+            <div>
+              <p class="pref-title">預設影格率 (FPS)</p>
+              <p class="pref-sub">影響逐格微調（-1 格 / +1 格）步長</p>
+            </div>
+            <div class="segmented-group compact" id="pref-fps-selector">
+              <button type="button" class="seg-btn active" data-fps="30">30fps</button>
+              <button type="button" class="seg-btn" data-fps="60">60fps</button>
+            </div>
+          </div>
+
+          <div class="pref-row">
+            <div>
+              <p class="pref-title">慣用手 (持拍手)</p>
+              <p class="pref-sub">計算手肘與膝頭關節角度時優先追蹤</p>
+            </div>
+            <div class="segmented-group compact" id="pref-hand-selector">
+              <button type="button" class="seg-btn active" data-hand="right">右手</button>
+              <button type="button" class="seg-btn" data-hand="left">左手</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">關於 TennisLab AI</h2>
+            <span class="badge-muted">v1.0 PWA</span>
+          </div>
+          <p class="helper-note">
+            純前端網球動作分析工具（零建置步驟）。在 iPhone Safari 可點擊「分享 → 加入主畫面」以全螢幕 PWA 模式使用。
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <!-- Fixed Bottom Navigation Bar -->
+    <nav class="bottom-nav" aria-label="主導覽列">
+      <button type="button" class="nav-item active" data-target="analyze">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2"/><path d="M9 20l3-6 3 6"/><path d="M6 8l6 2 6-2"/><path d="M12 10v4"/></svg>
+        <span>分析</span>
+      </button>
+      <button type="button" class="nav-item" data-target="tracker">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+        <span>落點球速</span>
+      </button>
+      <button type="button" class="nav-item" data-target="history">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <span>紀錄</span>
+      </button>
+      <button type="button" class="nav-item" data-target="settings">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>設定</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- MediaPipe Pose via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js" crossorigin="anonymous" defer></script>
+  <!-- Pure JS Homography Module -->
+  <script src="./homography.js" defer></script>
+  <!-- Main App Logic -->
+  <script src="./app.js" defer></script>
+</body>
+</html>
