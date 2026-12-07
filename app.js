@@ -2,6 +2,7 @@
   'use strict';
 
   const TH = window.TennisHomography;
+  const BT = window.TennisBallTracker;
 
   // =========================================================================
   // Storage Keys & App State
@@ -63,7 +64,10 @@
     homographyInv: null,
     draggingCornerIndex: -1,
     activePointerId: null,
-    pendingContact: null, // { x, y, t }
+    trackSensitivity: 'normal',
+    isScanning: false,
+    cancelScanRequested: false,
+    liveTrailPoints: [],  // [{ x, y }] shown on video during auto-scan
     currentShots: [],     // [{ id, contactCourt, bounceCourt, distanceMeters, deltaTime, speedKmh, isIn, call, t1, t2 }]
 
     // History state
@@ -123,12 +127,14 @@
     calibStatusPill: document.getElementById('calib-status-pill'),
     btnLockCalibration: document.getElementById('btn-lock-calibration'),
     btnResetCorners: document.getElementById('btn-reset-corners'),
-    markingStepBadge: document.getElementById('marking-step-badge'),
-    markingGuideText: document.getElementById('marking-guide-text'),
-    tsContact: document.getElementById('ts-contact'),
-    tsBounce: document.getElementById('ts-bounce'),
-    btnResetCurrentShot: document.getElementById('btn-reset-current-shot'),
+    trackingStatusBadge: document.getElementById('tracking-status-badge'),
+    trackSensitivitySelector: document.getElementById('track-sensitivity-selector'),
+    btnAutoTrack: document.getElementById('btn-auto-track'),
     btnUndoShot: document.getElementById('btn-undo-shot'),
+    scanProgressWrap: document.getElementById('scan-progress-wrap'),
+    scanProgressText: document.getElementById('scan-progress-text'),
+    scanProgressPct: document.getElementById('scan-progress-pct'),
+    scanProgressFill: document.getElementById('scan-progress-fill'),
     sessionCountBadge: document.getElementById('session-count-badge'),
     statTotalShots: document.getElementById('stat-total-shots'),
     statInRate: document.getElementById('stat-in-rate'),
@@ -960,16 +966,28 @@ ${angleSummary}
       });
     }
 
-    // 3. Draw pending contact tap marker when locked
-    if (state.calibrationLocked && state.pendingContact) {
-      const cx = state.pendingContact.x * w;
-      const cy = state.pendingContact.y * h;
+    // 3. Draw live detected ball trail during or right after auto-tracking
+    if (state.liveTrailPoints.length > 0) {
+      const pts = state.liveTrailPoints;
+      if (pts.length >= 2) {
+        ctx.beginPath();
+        pts.forEach((p, idx) => {
+          const px = p.x * w;
+          const py = p.y * h;
+          if (idx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.strokeStyle = 'rgba(204, 255, 0, 0.85)';
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+      }
+      const last = pts[pts.length - 1];
       ctx.beginPath();
-      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.9)';
+      ctx.arc(last.x * w, last.y * h, 6, 0, Math.PI * 2);
+      ctx.fillStyle = '#CCFF00';
       ctx.fill();
       ctx.lineWidth = 2;
-      ctx.strokeStyle = '#F8FAFC';
+      ctx.strokeStyle = '#0F172A';
       ctx.stroke();
     }
   }
@@ -986,89 +1004,162 @@ ${angleSummary}
       dom.calibStatusPill.textContent = '校準中';
       dom.calibStatusPill.classList.add('status-warn');
       dom.calibStatusPill.classList.remove('status-ok');
-      dom.btnLockCalibration.textContent = '鎖定校準並開始標記';
+      dom.btnLockCalibration.textContent = '鎖定校準';
       dom.btnLockCalibration.classList.add('btn-primary');
       dom.btnLockCalibration.classList.remove('btn-secondary');
     }
 
-    updateMarkingGuideUI();
+    updateAutoTrackUI();
     drawCourtOverlay();
   }
 
-  function updateMarkingGuideUI() {
-    if (!state.calibrationLocked) {
-      dom.markingStepBadge.textContent = '請先鎖定校準';
-      dom.markingGuideText.textContent = '請先於上方影片拖動四個角點對齊單打球場，完成後按「鎖定校準」。';
-      dom.tsContact.textContent = '擊球 t1: --';
-      dom.tsContact.classList.remove('recorded');
-      dom.tsBounce.textContent = '落地 t2: --';
-      dom.tsBounce.classList.remove('recorded');
-      dom.btnResetCurrentShot.disabled = true;
-    } else if (!state.pendingContact) {
-      dom.markingStepBadge.textContent = '步驟 1 / 2：擊球';
-      dom.markingGuideText.textContent = '請用時間軸或「-1/+1 格」移到擊球瞬間，直接點擊影片中嘅網球位置。';
-      dom.tsContact.textContent = '擊球 t1: 等待點擊';
-      dom.tsContact.classList.remove('recorded');
-      dom.tsBounce.textContent = '落地 t2: --';
-      dom.tsBounce.classList.remove('recorded');
-      dom.btnResetCurrentShot.disabled = true;
+  function updateAutoTrackUI() {
+    if (state.isScanning) {
+      dom.trackingStatusBadge.textContent = '自動掃描中...';
+      dom.btnAutoTrack.disabled = false;
+      dom.btnAutoTrack.innerHTML = '<span>停止掃描</span>';
+      dom.btnAutoTrack.classList.remove('btn-primary');
+      dom.btnAutoTrack.classList.add('btn-danger-outline');
     } else {
-      dom.markingStepBadge.textContent = '步驟 2 / 2：落地';
-      dom.markingGuideText.textContent = '已記錄擊球點！請將影片移前至球落地瞬間，點擊落點位置計算球速與界內外。';
-      dom.tsContact.textContent = `擊球 t1: ${state.pendingContact.t.toFixed(2)}s`;
-      dom.tsContact.classList.add('recorded');
-      dom.tsBounce.textContent = '落地 t2: 等待點擊';
-      dom.tsBounce.classList.remove('recorded');
-      dom.btnResetCurrentShot.disabled = false;
+      dom.btnAutoTrack.classList.remove('btn-danger-outline');
+      dom.btnAutoTrack.classList.add('btn-primary');
+      dom.btnAutoTrack.innerHTML = `
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        <span>自動追蹤球速</span>
+      `;
+      if (!state.calibrationLocked) {
+        dom.trackingStatusBadge.textContent = '請先鎖定校準';
+        dom.btnAutoTrack.disabled = true;
+      } else {
+        dom.trackingStatusBadge.textContent = '就緒（免點擊影片）';
+        dom.btnAutoTrack.disabled = false;
+      }
     }
 
     const hasShots = state.currentShots.length > 0;
-    dom.btnUndoShot.disabled = !hasShots;
-    dom.btnSaveSession.disabled = !hasShots;
-    dom.btnClearSession.disabled = !hasShots;
+    dom.btnUndoShot.disabled = !hasShots || state.isScanning;
+    dom.btnSaveSession.disabled = !hasShots || state.isScanning;
+    dom.btnClearSession.disabled = !hasShots || state.isScanning;
   }
 
-  function handleShotTap(u, v) {
-    if (!state.videoLoaded) {
-      showToast('請先載入影片再標記球路');
+  async function runAutoBallTracking() {
+    if (state.isScanning) {
+      state.cancelScanRequested = true;
       return;
     }
-    const currentT = dom.video.currentTime;
+    if (!state.calibrationLocked || !state.homography) {
+      showToast('請先對齊並鎖定球場四角');
+      return;
+    }
+    if (!state.videoLoaded || !Number.isFinite(dom.video.duration) || dom.video.duration <= 0) {
+      showToast('請先載入一段網球影片');
+      return;
+    }
+    if (!BT) {
+      showToast('自動追蹤模組尚未載入，請重新整理頁面');
+      return;
+    }
 
-    if (!state.pendingContact) {
-      state.pendingContact = { x: u, y: v, t: currentT };
-      updateMarkingGuideUI();
+    state.isScanning = true;
+    state.cancelScanRequested = false;
+    state.liveTrailPoints = [];
+    updateAutoTrackUI();
+    dom.scanProgressWrap.classList.remove('hidden');
+    dom.scanProgressFill.style.width = '0%';
+    dom.scanProgressPct.textContent = '0%';
+
+    const video = dom.video;
+    const originalTime = video.currentTime;
+    video.pause();
+
+    // Scan entire clip if <= 12s; otherwise scan an 8s window around current time
+    const duration = video.duration;
+    const startT = duration <= 12 ? 0 : Math.max(0, originalTime - 1.0);
+    const endT = duration <= 12 ? duration : Math.min(duration, startT + 8.0);
+    const scanFps = Math.min(state.fps, 30);
+    const dt = 1 / scanFps;
+    const totalSteps = Math.max(2, Math.floor((endT - startT) / dt));
+
+    const offscreen = document.createElement('canvas');
+    const vw = video.videoWidth || 640;
+    const vh = video.videoHeight || 360;
+    const scanW = Math.min(480, vw);
+    const scanH = Math.max(1, Math.round((vh / vw) * scanW));
+    offscreen.width = scanW;
+    offscreen.height = scanH;
+    const octx = offscreen.getContext('2d', { willReadFrequently: true });
+
+    const vr = getVideoContentRect();
+    let prevData = null;
+    const frameDetections = [];
+
+    try {
+      for (let i = 0; i <= totalSteps; i++) {
+        if (state.cancelScanRequested) break;
+
+        const t = Math.min(endT, startT + i * dt);
+        await seekVideoSafe(video, t, 2500);
+        octx.drawImage(video, 0, 0, scanW, scanH);
+        const currData = octx.getImageData(0, 0, scanW, scanH).data;
+
+        if (prevData) {
+          const rawCands = BT.detectBallCandidates(currData, prevData, scanW, scanH, {
+            sensitivity: state.trackSensitivity
+          });
+
+          // Map video-frame normalized coords -> viewport normalized coords (matching homography)
+          const mappedCands = rawCands.map(c => ({
+            x: (vr.x + c.x * vr.w) / Math.max(vr.cw, 1),
+            y: (vr.y + c.y * vr.h) / Math.max(vr.ch, 1),
+            score: c.score,
+            area: c.area
+          }));
+
+          frameDetections.push({ t, candidates: mappedCands });
+
+          if (mappedCands.length > 0) {
+            state.liveTrailPoints.push({ x: mappedCands[0].x, y: mappedCands[0].y });
+            if (state.liveTrailPoints.length > 24) state.liveTrailPoints.shift();
+          }
+          drawCourtOverlay();
+        }
+
+        prevData = new Uint8ClampedArray(currData);
+
+        const pct = Math.min(100, Math.round((i / totalSteps) * 100));
+        dom.scanProgressFill.style.width = `${pct}%`;
+        dom.scanProgressPct.textContent = `${pct}%`;
+        dom.scanProgressText.textContent = `正在自動掃描影片（${t.toFixed(2)}s / ${endT.toFixed(2)}s）...`;
+      }
+
+      const tracks = BT.buildTracks(frameDetections);
+      const detected = BT.extractShotsFromTracks(tracks, state.homography, TH);
+
+      if (detected.length === 0) {
+        showToast('未偵測到清晰網球軌跡，建議切換「高靈敏度」或確認球夠光亮', 3600);
+      } else {
+        detected.forEach(s => {
+          state.currentShots.push({
+            id: state.currentShots.length + 1,
+            ...s
+          });
+        });
+        // Keep last detected shot trail visible briefly on video
+        const lastShot = detected[detected.length - 1];
+        state.liveTrailPoints = lastShot.trail || [];
+        renderShotStatsAndCourt();
+        showToast(`自動偵測完成！共找到 ${detected.length} 球`);
+      }
+    } catch (err) {
+      showToast('自動掃描發生錯誤，請確認影片可正常播放');
+    } finally {
+      await seekVideoSafe(video, originalTime, 2000);
+      state.isScanning = false;
+      state.cancelScanRequested = false;
+      dom.scanProgressWrap.classList.add('hidden');
+      updateAutoTrackUI();
       drawCourtOverlay();
-      showToast(`已記錄擊球點 (t1 = ${currentT.toFixed(2)}s)`);
-      return;
     }
-
-    const result = TH.analyzeShot(
-      state.homography,
-      { x: state.pendingContact.x, y: state.pendingContact.y },
-      { x: u, y: v },
-      state.pendingContact.t,
-      currentT
-    );
-
-    if (result.error) {
-      showToast(result.error, 3000);
-      return;
-    }
-
-    const shot = {
-      id: state.currentShots.length + 1,
-      ...result,
-      t1: state.pendingContact.t,
-      t2: currentT
-    };
-
-    state.currentShots.push(shot);
-    state.pendingContact = null;
-    updateMarkingGuideUI();
-    drawCourtOverlay();
-    renderShotStatsAndCourt();
-    showToast(`第 ${shot.id} 球：${shot.speedKmh.toFixed(1)} km/h（${shot.isIn ? '界內 IN' : '出界 OUT'}）`);
   }
 
   function renderShotStatsAndCourt() {
@@ -1386,33 +1477,30 @@ ${angleSummary}
     dom.btnAiAnalyze.addEventListener('click', runAiCoachAnalysis);
     dom.btnGotoSettings.addEventListener('click', () => switchTab('settings'));
 
-    // Tab 2: Court Calibration & 2-Tap Shot Marking (Pointer + Touch Scroll Prevention)
+    // Tab 2: Court Calibration & Auto Ball Tracking (Pointer + Touch Scroll Prevention)
     dom.courtCanvas.addEventListener('touchstart', (e) => {
-      e.preventDefault();
+      if (!state.calibrationLocked) e.preventDefault();
     }, { passive: false });
 
     dom.courtCanvas.addEventListener('touchmove', (e) => {
-      e.preventDefault();
+      if (!state.calibrationLocked) e.preventDefault();
     }, { passive: false });
 
     dom.courtCanvas.addEventListener('pointerdown', (e) => {
+      if (state.calibrationLocked) return; // No manual clicking needed once locked
       e.preventDefault();
       const pt = getNormalizedPointer(e);
 
-      if (!state.calibrationLocked) {
-        const idx = findNearestCorner(pt.px, pt.py, pt.width, pt.height);
-        if (idx !== -1) {
-          state.draggingCornerIndex = idx;
-          state.activePointerId = e.pointerId;
-          try { dom.courtCanvas.setPointerCapture(e.pointerId); } catch {}
-          dom.dragLoupeLabel.textContent = CORNER_LABELS[idx];
-          dom.dragLoupe.style.left = `${pt.px}px`;
-          dom.dragLoupe.style.top = `${pt.py}px`;
-          dom.dragLoupe.classList.remove('hidden');
-          drawCourtOverlay();
-        }
-      } else {
-        handleShotTap(pt.x, pt.y);
+      const idx = findNearestCorner(pt.px, pt.py, pt.width, pt.height);
+      if (idx !== -1) {
+        state.draggingCornerIndex = idx;
+        state.activePointerId = e.pointerId;
+        try { dom.courtCanvas.setPointerCapture(e.pointerId); } catch {}
+        dom.dragLoupeLabel.textContent = CORNER_LABELS[idx];
+        dom.dragLoupe.style.left = `${pt.px}px`;
+        dom.dragLoupe.style.top = `${pt.py}px`;
+        dom.dragLoupe.classList.remove('hidden');
+        drawCourtOverlay();
       }
     });
 
@@ -1440,6 +1528,7 @@ ${angleSummary}
     dom.courtCanvas.addEventListener('pointercancel', endCornerDrag);
 
     dom.btnLockCalibration.addEventListener('click', () => {
+      if (state.isScanning) return;
       if (!state.calibrationLocked) {
         recomputeHomography();
         if (!state.homography) {
@@ -1447,35 +1536,40 @@ ${angleSummary}
           return;
         }
         state.calibrationLocked = true;
-        showToast('球場校準已鎖定，請點擊擊球與落地位置');
+        showToast('球場校準已鎖定，請按「自動追蹤球速」');
       } else {
         state.calibrationLocked = false;
-        state.pendingContact = null;
+        state.liveTrailPoints = [];
         showToast('已解鎖球場校準，可重新拖拉四角');
       }
       updateCalibrationUI();
     });
 
     dom.btnResetCorners.addEventListener('click', () => {
+      if (state.isScanning) return;
       state.corners = DEFAULT_CORNERS.map(p => ({ ...p }));
       state.calibrationLocked = false;
-      state.pendingContact = null;
+      state.liveTrailPoints = [];
       recomputeHomography();
       updateCalibrationUI();
       showToast('已重設四個校準角點');
     });
 
-    dom.btnResetCurrentShot.addEventListener('click', () => {
-      state.pendingContact = null;
-      updateMarkingGuideUI();
-      drawCourtOverlay();
-      showToast('已重設呢一球');
+    dom.trackSensitivitySelector.addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn || state.isScanning) return;
+      state.trackSensitivity = btn.dataset.sens;
+      dom.trackSensitivitySelector.querySelectorAll('.seg-btn').forEach(b => {
+        b.classList.toggle('active', b === btn);
+      });
     });
+
+    dom.btnAutoTrack.addEventListener('click', runAutoBallTracking);
 
     dom.btnUndoShot.addEventListener('click', () => {
       if (state.currentShots.length === 0) return;
       state.currentShots.pop();
-      updateMarkingGuideUI();
+      updateAutoTrackUI();
       renderShotStatsAndCourt();
       showToast('已撤銷上一球');
     });
@@ -1511,8 +1605,9 @@ ${angleSummary}
 
     dom.btnClearSession.addEventListener('click', () => {
       state.currentShots = [];
-      state.pendingContact = null;
-      updateMarkingGuideUI();
+      state.liveTrailPoints = [];
+      updateAutoTrackUI();
+      drawCourtOverlay();
       renderShotStatsAndCourt();
       showToast('已清除本節球路');
     });

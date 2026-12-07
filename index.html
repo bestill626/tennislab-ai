@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="apple-touch-icon" href="./icon.svg">
-  <link rel="stylesheet" href="./style.css?v=2">
+  <link rel="stylesheet" href="./style.css?v=3">
 </head>
 <body>
   <div class="app-shell">
@@ -196,30 +196,49 @@
 
           <div class="btn-row">
             <button type="button" class="btn-primary flex-1" id="btn-lock-calibration">
-              鎖定校準並開始標記
+              鎖定校準
             </button>
             <button type="button" class="btn-secondary" id="btn-reset-corners">重設四角</button>
           </div>
         </div>
 
-        <!-- Step 2: 2-Tap Shot Marking -->
-        <div class="card" id="shot-marking-card">
+        <!-- Step 2: Automatic Ball & Speed Tracking -->
+        <div class="card" id="auto-tracking-card">
           <div class="card-header">
-            <h2 class="card-title">步驟 2：兩點標記落點與球速</h2>
-            <span class="badge-accent" id="marking-step-badge">請先鎖定校準</span>
+            <div>
+              <h2 class="card-title">步驟 2：自動追蹤球速與落點</h2>
+              <p class="card-sub">免手動點擊影片，自動偵測網球軌跡、落點及球速</p>
+            </div>
+            <span class="badge-accent" id="tracking-status-badge">請先鎖定校準</span>
           </div>
 
-          <div class="step-guide" id="marking-guide-box">
-            <p id="marking-guide-text">請先於上方影片拖動四個角點對齊單打球場，完成後按「鎖定校準」。</p>
-            <div class="tap-timestamps">
-              <span class="ts-pill" id="ts-contact">擊球 t1: --</span>
-              <span class="ts-pill" id="ts-bounce">落地 t2: --</span>
+          <div class="pref-row" style="padding: 0 0 10px;">
+            <div>
+              <p class="pref-title">偵測靈敏度</p>
+              <p class="pref-sub">室內燈光或高速發球建議用「高靈敏度」</p>
+            </div>
+            <div class="segmented-group compact" id="track-sensitivity-selector">
+              <button type="button" class="seg-btn active" data-sens="normal">標準</button>
+              <button type="button" class="seg-btn" data-sens="high">高靈敏度</button>
             </div>
           </div>
 
           <div class="btn-row">
-            <button type="button" class="btn-secondary flex-1" id="btn-reset-current-shot" disabled>重設呢一球</button>
-            <button type="button" class="btn-secondary flex-1" id="btn-undo-shot" disabled>撤銷上一球 (Undo)</button>
+            <button type="button" class="btn-primary flex-1" id="btn-auto-track" disabled>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              <span>自動追蹤球速</span>
+            </button>
+            <button type="button" class="btn-secondary" id="btn-undo-shot" disabled>撤銷上一球</button>
+          </div>
+
+          <div class="scan-progress hidden" id="scan-progress-wrap">
+            <div class="scan-progress-top">
+              <span id="scan-progress-text">正在掃描影片...</span>
+              <span id="scan-progress-pct">0%</span>
+            </div>
+            <div class="progress-bar-track">
+              <div class="progress-bar-fill" id="scan-progress-fill"></div>
+            </div>
           </div>
         </div>
 
@@ -394,9 +413,10 @@
 
   <!-- MediaPipe Pose via CDN -->
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js" crossorigin="anonymous" defer></script>
-  <!-- Pure JS Homography Module -->
-  <script src="./homography.js?v=2" defer></script>
+  <!-- Pure JS Homography & Auto Ball Tracker Modules -->
+  <script src="./homography.js?v=3" defer></script>
+  <script src="./ballTracker.js?v=3" defer></script>
   <!-- Main App Logic -->
-  <script src="./app.js?v=2" defer></script>
+  <script src="./app.js?v=3" defer></script>
 </body>
 </html>
