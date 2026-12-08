@@ -745,7 +745,7 @@
 
     try {
       const frames = await extractKeyFrames(4);
-      dom.aiProgressText.textContent = '正在連線 Gemini 3.5 Flash Lite 網球教練分析...';
+      dom.aiProgressText.textContent = '正在連線 Vertex AI (Gemini 2.5 Flash) 網球教練分析...';
 
       const angleSummary = buildAngleSummaryText();
       const promptText = `你係一位經驗豐富嘅香港職業網球教練。請根據以上 4 張按時間順序擷取嘅網球影片關鍵影格，以及以下數據，用自然地道嘅香港廣東話（書面語夾雜自然香港網球術語，唔好太生硬）分析球員嘅動作。
@@ -767,19 +767,19 @@ ${angleSummary}
       const parts = [{ text: promptText }];
       frames.forEach(f => {
         parts.push({
-          inline_data: {
-            mime_type: 'image/jpeg',
+          inlineData: {
+            mimeType: 'image/jpeg',
             data: f.base64
           }
         });
       });
 
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const endpoint = `https://aiplatform.googleapis.com/v1/projects/evident-trees-273616/locations/global/publishers/google/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ parts }],
+          contents: [{ role: 'user', parts }],
           generationConfig: {
             temperature: 0.5,
             maxOutputTokens: 1200
